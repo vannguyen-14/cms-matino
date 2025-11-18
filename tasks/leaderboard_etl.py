@@ -1,4 +1,4 @@
-# tasks/leaderboard_etl.py - Updated với win/loss tracking
+# tasks/leaderboard_etl.py - Fixed win/loss tracking
 from datetime import datetime, date, timedelta, timezone
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -67,15 +67,9 @@ async def snapshot_leaderboard(db: AsyncSession, period: str, target_date: Optio
         GameplayHistory.user_id,
         func.sum(GameplayHistory.score).label('total_score'),
         func.count(GameplayHistory.id).label('play_count'),
-        func.sum(case((GameplayHistory.result == 0, 1), else_=0)).label('win_count'),
-        func.sum(case((GameplayHistory.result == 1, 1), else_=0)).label('loss_count'),
-        # func.max(
-        #     case(
-        #         (GameplayHistory.level_code.like('level_%'),
-        #          cast(func.substring_index(GameplayHistory.level_code, '_', -1), Integer)),
-        #         else_=0
-        #     )
-        # ).label('max_level'),
+        func.sum(case((GameplayHistory.result == 0, 1), else_=0)).label("win_count"),
+        func.sum(case((GameplayHistory.result == 1, 1), else_=0)).label("loss_count"),
+        func.max(cast(func.substring_index(GameplayHistory.level_code, '_', -1), Integer)).label("max_level"),
         func.avg(GameplayHistory.stars).label('avg_stars'),
         func.sum(GameplayHistory.duration_seconds).label('total_duration'),
         func.min(GameplayHistory.started_at).label('first_played_at'),
@@ -88,98 +82,116 @@ async def snapshot_leaderboard(db: AsyncSession, period: str, target_date: Optio
         )
     ).group_by(GameplayHistory.user_id)
 
-    result = await db.execute(query)
-    rows = result.all()
+    try:
+        result = await db.execute(query)
+        rows = result.all()
 
-    if not rows:
-        logger.info("No gameplay data found for this period, skipping snapshot")
-        return 0
+        if not rows:
+            logger.info("No gameplay data found for this period, skipping snapshot")
+            return 0
 
-    # Chuyển đổi sang list of dict và tính win_rate
-    players = []
-    for row in rows:
-        play_count = int(row.play_count or 0)
-        win_count = int(row.win_count or 0)
-        win_rate = (win_count / play_count * 100) if play_count > 0 else 0.0
+        # Chuyển đổi sang list of dict và tính win_rate
+        players = []
+        for row in rows:
+            play_count = int(row.play_count or 0)
+            win_count = int(row.win_count or 0)
+            win_rate = (win_count / play_count * 100) if play_count > 0 else 0.0
+            
+            players.append({
+                'user_id': row.user_id,
+                'total_score': int(row.total_score or 0),
+                'play_count': play_count,
+                'win_count': win_count,
+                'loss_count': int(row.loss_count or 0),
+                'win_rate': win_rate,
+                'max_level': int(row.max_level or 0),
+                'avg_stars': float(row.avg_stars or 0),
+                'total_duration': int(row.total_duration or 0),
+                'first_played_at': row.first_played_at,
+                'total_coins': int(row.total_coins or 0),
+                'level_played': int(row.level_played or 0)
+            })
+
+        # Sắp xếp theo 7 tiêu chí
+        sorted_players = sorted(players, key=lambda p: (
+            -p['total_score'],
+            -p['win_rate'],
+            p['play_count'],
+            -p['max_level'],
+            -p['avg_stars'],
+            p['total_duration'],
+            p['first_played_at'] if p['first_played_at'] else datetime.max
+        ))
+
+        # Gán thứ hạng và chuẩn bị insert
+        inserts = []
+        for rank, player in enumerate(sorted_players, start=1):
+            inserts.append({
+                "user_id": player['user_id'],
+                "date": snapshot_date,
+                "period": period,
+                "scores": player['total_score'],
+                "play_count": player['play_count'],
+                "win_count": player['win_count'],
+                "loss_count": player['loss_count'],
+                "win_rate": player['win_rate'],
+                "max_level": player['max_level'],
+                "avg_stars": player['avg_stars'],
+                "total_duration": player['total_duration'],
+                "first_played_at": player['first_played_at'],
+                "rank": rank,
+                "coins": player['total_coins'],
+                "level_played": player['level_played']
+            })
+
+        # ✅ SOLUTION: Dùng executemany thay vì insert...on_duplicate_key_update
+        # Vì stmt.inserted không nhận columns mới được thêm sau
         
-        players.append({
-            'user_id': row.user_id,
-            'total_score': int(row.total_score or 0),
-            'play_count': play_count,
-            'win_count': win_count,
-            'loss_count': int(row.loss_count or 0),
-            'win_rate': win_rate,
-            'max_level': int(row.max_level or 0),
-            'avg_stars': float(row.avg_stars or 0),
-            'total_duration': int(row.total_duration or 0),
-            'first_played_at': row.first_played_at,
-            'total_coins': int(row.total_coins or 0),
-            'level_played': int(row.level_played or 0)
-        })
+        from sqlalchemy import text
+        
+        sql = text("""
+        INSERT INTO leaderboard_history 
+            (user_id, date, period, scores, play_count, win_count, loss_count, win_rate, 
+             max_level, avg_stars, total_duration, first_played_at, rank, coins, level_played)
+        VALUES 
+            (:user_id, :date, :period, :scores, :play_count, :win_count, :loss_count, :win_rate,
+             :max_level, :avg_stars, :total_duration, :first_played_at, :rank, :coins, :level_played)
+        ON DUPLICATE KEY UPDATE
+            scores = VALUES(scores),
+            play_count = VALUES(play_count),
+            win_count = VALUES(win_count),
+            loss_count = VALUES(loss_count),
+            win_rate = VALUES(win_rate),
+            max_level = VALUES(max_level),
+            avg_stars = VALUES(avg_stars),
+            total_duration = VALUES(total_duration),
+            first_played_at = VALUES(first_played_at),
+            rank = VALUES(rank),
+            coins = VALUES(coins),
+            level_played = VALUES(level_played)
+        """)
+        
+        # Execute batch insert
+        for insert_data in inserts:
+            await db.execute(sql, insert_data)
+        
+        await db.commit()
 
-    # Sắp xếp theo 7 tiêu chí
-    sorted_players = sorted(players, key=lambda p: (
-        -p['total_score'],          # 1. Điểm cao hơn → trước
-        -p['win_rate'],             # 2. Win rate cao hơn → trước
-        p['play_count'],            # 3. Ít lượt chơi hơn → trước
-        -p['max_level'],            # 4. Level cao hơn → trước
-        -p['avg_stars'],            # 5. Sao nhiều hơn → trước
-        p['total_duration'],        # 6. Thời gian ít hơn → trước
-        p['first_played_at'] if p['first_played_at'] else datetime.max  # 7. Chơi sớm hơn → trước
-    ))
-
-    # Gán thứ hạng và chuẩn bị insert
-    inserts = []
-    for rank, player in enumerate(sorted_players, start=1):
-        inserts.append({
-            "user_id": player['user_id'],
-            "date": snapshot_date,
-            "period": period,
-            "scores": player['total_score'],
-            "play_count": player['play_count'],
-            "win_count": player['win_count'],
-            "loss_count": player['loss_count'],
-            "win_rate": player['win_rate'],
-            "max_level": player['max_level'],
-            "avg_stars": player['avg_stars'],
-            "total_duration": player['total_duration'],
-            "first_played_at": player['first_played_at'],
-            "rank": rank,
-            "coins": player['total_coins'],
-            "level_played": player['level_played']
-        })
-
-    # Use ON DUPLICATE KEY UPDATE (MySQL / MariaDB)
-    stmt = insert(LeaderboardHistory).values(inserts)
-    stmt = stmt.on_duplicate_key_update(
-        scores=stmt.inserted.scores,
-        play_count=stmt.inserted.play_count,
-        win_count=stmt.inserted.win_count,
-        loss_count=stmt.inserted.loss_count,
-        win_rate=stmt.inserted.win_rate,
-        max_level=stmt.inserted.max_level,
-        avg_stars=stmt.inserted.avg_stars,
-        total_duration=stmt.inserted.total_duration,
-        first_played_at=stmt.inserted.first_played_at,
-        rank=stmt.inserted.rank,
-        coins=stmt.inserted.coins,
-        level_played=stmt.inserted.level_played
-    )
-
-    await db.execute(stmt)
-    await db.commit()
-
-    logger.info(f"✅ Inserted/Updated {len(inserts)} leaderboard rows for period={period} date={snapshot_date}")
-    
-    # Log top 3 players with win rate
-    if len(inserts) >= 3:
-        top3_info = [
-            f"#{p['rank']}:user_{p['user_id']}({p['total_score']}pts, {p['win_rate']:.1f}%WR)" 
-            for p in inserts[:3]
-        ]
-        logger.info(f"   Top 3: {', '.join(top3_info)}")
-    
-    return len(inserts)
+        logger.info(f"✅ Inserted/Updated {len(inserts)} leaderboard rows for period={period} date={snapshot_date}")
+        
+        # Log top 3 players with win rate
+        if len(inserts) >= 3:
+            top3_info = [
+                f"#{p['rank']}:user_{p['user_id']}({p['scores']}pts, {p['win_rate']:.1f}%WR)" 
+                for p in inserts[:3]
+            ]
+            logger.info(f"   Top 3: {', '.join(top3_info)}")
+        
+        return len(inserts)
+        
+    except Exception as e:
+        logger.error(f"Error in snapshot_leaderboard: {str(e)}", exc_info=True)
+        raise
 
 
 async def snapshot_daily(db: AsyncSession, target_date: Optional[date] = None):

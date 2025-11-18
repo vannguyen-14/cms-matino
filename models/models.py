@@ -145,6 +145,7 @@ class GameplayHistory(Base):
     score = Column(Integer, nullable=False, default=0, comment="Điểm đạt được")
     coins_earned = Column(Integer, nullable=False, default=0, comment="Coins kiếm được")
     stars = Column(SMALLINT, nullable=True, comment="Số sao đạt được (1-3)")
+    result = Column(Integer, nullable=False, default=0, comment="0=Win, 1=Lose")
 
     # Thời gian
     started_at = Column(DateTime, nullable=False, comment="Thời gian bắt đầu chơi")

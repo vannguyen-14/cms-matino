@@ -54,8 +54,8 @@ async def get_customer_history(
     mps_command: Optional[str] = Query(None, description="Filter by MPS command"),
     channel: Optional[str] = Query(None, description="Filter by channel"),
     transaction_id: Optional[str] = Query(None, description="Filter by transaction ID"),
-    start_date: Optional[date] = Query(None, description="Filter from date (YYYY-MM-DD)"),
-    end_date: Optional[date] = Query(None, description="Filter to date (YYYY-MM-DD)"),
+    start_datetime: Optional[datetime] = Query(None, description="Start datetime (YYYY-MM-DD HH:MM:SS)"),
+    end_datetime: Optional[datetime] = Query(None, description="End datetime (YYYY-MM-DD HH:MM:SS)"),
     sort_by: str = Query("created_at", description="Sort field"),
     sort_order: str = Query("desc", description="Sort order (asc/desc)")
 ):
@@ -97,11 +97,12 @@ async def get_customer_history(
         if transaction_id:
             conditions.append(MyIDCustomerHistory.transaction_id.like(f"%{transaction_id}%"))
         
-        if start_date:
-            conditions.append(cast(MyIDCustomerHistory.created_at, Date) >= start_date)
-        
-        if end_date:
-            conditions.append(cast(MyIDCustomerHistory.created_at, Date) <= end_date)
+        if start_datetime:
+            conditions.append(MyIDCustomerHistory.created_at >= start_datetime)
+
+        if end_datetime:
+            conditions.append(MyIDCustomerHistory.created_at <= end_datetime)
+
         
         if conditions:
             query = query.where(and_(*conditions))
@@ -180,8 +181,8 @@ async def get_customer_history(
                 "mps_command": mps_command,
                 "channel": channel,
                 "transaction_id": transaction_id,
-                "start_date": start_date.isoformat() if start_date else None,
-                "end_date": end_date.isoformat() if end_date else None
+                "start_date": start_datetime.isoformat() if start_datetime else None,
+                "end_date": end_datetime.isoformat() if end_datetime else None
             }
         }
         
@@ -198,8 +199,8 @@ async def get_customer_history(
 @router.get("/customer-history/stats")
 async def get_customer_history_stats(
     db: AsyncSession = Depends(get_db),
-    start_date: Optional[date] = Query(None, description="Stats from date"),
-    end_date: Optional[date] = Query(None, description="Stats to date"),
+    start_datetime: Optional[datetime] = Query(None, description="Start datetime (YYYY-MM-DD HH:MM:SS)"),
+    end_datetime: Optional[datetime] = Query(None, description="End datetime (YYYY-MM-DD HH:MM:SS)"),
     channel: Optional[str] = Query(None, description="Filter by channel"),
     action: Optional[str] = Query(None, description="Filter by action"),
     package_name: Optional[str] = Query(None, description="Filter by package"),
@@ -214,11 +215,11 @@ async def get_customer_history_stats(
     try:
         conditions = []
         
-        if start_date:
-            conditions.append(cast(MyIDCustomerHistory.created_at, Date) >= start_date)
+        if start_datetime:
+            conditions.append(MyIDCustomerHistory.created_at >= start_datetime)
         
-        if end_date:
-            conditions.append(cast(MyIDCustomerHistory.created_at, Date) <= end_date)
+        if end_datetime:
+            conditions.append(MyIDCustomerHistory.created_at <= end_datetime)
         
         if channel:
             conditions.append(MyIDCustomerHistory.channel.like(f"%{channel}%"))
@@ -309,10 +310,10 @@ async def get_customer_history_stats(
         ]
         
         # Apply ALL filters to revenue query
-        if start_date:
-            revenue_conditions.append(cast(MyIDCustomerHistory.created_at, Date) >= start_date)
-        if end_date:
-            revenue_conditions.append(cast(MyIDCustomerHistory.created_at, Date) <= end_date)
+        if start_datetime:
+            revenue_conditions.append(MyIDCustomerHistory.created_at >= start_datetime)
+        if end_datetime:
+            revenue_conditions.append(MyIDCustomerHistory.created_at <= end_datetime)
         if channel:
             revenue_conditions.append(MyIDCustomerHistory.channel.like(f"%{channel}%"))
         if action:

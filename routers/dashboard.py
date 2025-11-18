@@ -233,14 +233,19 @@ async def get_daily_summary(days: int = 7, db: AsyncSession = Depends(get_db)):
 
 @router.get("/dashboard/hourly-registrations")
 async def get_hourly_registrations(db: AsyncSession = Depends(get_db)):
-    """Get registration count per hour for today"""
+    """Get registration count per hour for today (success + failed)"""
     try:
         today_start = get_myanmar_now().replace(hour=0, minute=0, second=0, microsecond=0)
-        
-        # Query hourly data from myid_customer_history
+
         hourly_query = select(
             func.hour(MyIDCustomerHistory.create_date).label('hour'),
-            func.count(MyIDCustomerHistory.id).label('reg_count')
+            func.count(MyIDCustomerHistory.id).label('reg_total'),
+            func.sum(
+                case((MyIDCustomerHistory.result == 0, 1), else_=0)
+            ).label('reg_success'),
+            func.sum(
+                case((MyIDCustomerHistory.result != 0, 1), else_=0)
+            ).label('reg_failed'),
         ).where(
             and_(
                 MyIDCustomerHistory.create_date >= today_start,
@@ -251,25 +256,28 @@ async def get_hourly_registrations(db: AsyncSession = Depends(get_db)):
         ).order_by(
             func.hour(MyIDCustomerHistory.create_date)
         )
-        
+
         result = await db.execute(hourly_query)
         rows = result.all()
-        
-        # Create 24-hour array
+
+        hour_map = {row.hour: row for row in rows}
+
         hourly_data = []
-        hour_map = {row.hour: row.reg_count for row in rows}
-        
         for h in range(24):
+            row = hour_map.get(h)
             hourly_data.append({
                 "hour": f"{h:02d}:00",
-                "reg_per_hour": hour_map.get(h, 0)
+                "reg_per_hour": row.reg_total if row else 0,
+                "success_per_hour": row.reg_success if row else 0,
+                "failed_per_hour": row.reg_failed if row else 0,
             })
-        
+
         return {"data": hourly_data}
-        
+
     except Exception as e:
         logger.error(f"Error fetching hourly registrations: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.get("/dashboard/channel-distribution")
 async def get_channel_distribution(days: int = 7, db: AsyncSession = Depends(get_db)):

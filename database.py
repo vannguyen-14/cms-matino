@@ -9,17 +9,21 @@ DB_URL = "mysql+aiomysql://nguyen:EgH8%40BdGkE7k7pk@43.231.65.179:3306/super_mat
 # ⚡ Thêm pool_pre_ping & pool_recycle để tránh connection chết
 engine = create_async_engine(
     DB_URL,
-    echo=True,
-    pool_pre_ping=True,   # test connection trước khi dùng
-    pool_recycle=3600     # tái chế connection sau 1h
+    echo=False,
+    pool_size=5,
+    max_overflow=10,
+    pool_recycle=1800,       # tái chế connection mỗi 30 phút
+    pool_pre_ping=True,      # kiểm tra connection trước khi dùng
+    pool_timeout=30,         # tránh treo vô hạn khi pool bận
 )
 
 AsyncSessionLocal = sessionmaker(
-    autocommit=False,
-    autoflush=False,
     bind=engine,
+    expire_on_commit=False,
     class_=AsyncSession,
-    expire_on_commit=False  # ⚡ tránh lỗi khi access sau commit
+    autoflush=False,
+    autocommit=False,
+    future=True              # đảm bảo tương thích SQLAlchemy 2.x
 )
 
 Base = declarative_base()

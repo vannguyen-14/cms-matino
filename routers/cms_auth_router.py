@@ -29,6 +29,7 @@ AVAILABLE_PERMISSIONS = [
     "spin-rewards",
     "prizes",
     "prizes-award",
+    "popup-manage",
     "history",
     "cancellations",
     "gameplay-history",
